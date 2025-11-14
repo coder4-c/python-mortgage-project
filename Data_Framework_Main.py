@@ -264,6 +264,89 @@ detail, portfolio, fig_path = interest_loss_from_schedule(
     fig_filename="cumulative_interest_loss.png")
 
 
+# Mortgage Valuation using Yield Curves
+from valuation import load_yield_curves, calculate_mortgage_npv, get_yield_features
+
+curves = load_yield_curves()
+
+# Load amortization schedule
+amort_schedule = pd.read_parquet("Outputs/amortization_schedule.parquet")
+
+# Get origination dates from merged
+orig_dates = (
+    merged.groupby("LoanSequenceNumber")["MonthlyReportingPeriod"]
+    .first()
+    .reset_index()
+    .rename(columns={"MonthlyReportingPeriod": "OriginationDate"})
+)
+orig_dates["OriginationDate"] = pd.to_datetime(orig_dates["OriginationDate"])
+
+# Calculate NPV for each loan
+npvs = []
+for loan_id in amort_schedule["LoanSequenceNumber"].unique():
+    loan_sched = amort_schedule[amort_schedule["LoanSequenceNumber"] == loan_id]
+    orig_date = orig_dates.loc[orig_dates["LoanSequenceNumber"] == loan_id, "OriginationDate"].iloc[0]
+    npv = calculate_mortgage_npv(loan_sched, orig_date, curves)
+    npvs.append({"LoanSequenceNumber": loan_id, "NPV": npv})
+
+npv_df = pd.DataFrame(npvs)
+npv_df.to_csv("Outputs/mortgage_npvs.csv", index=False)
+
+# Merge NPV back to merged for further analysis
+merged = merged.merge(npv_df, on="LoanSequenceNumber", how="left")
+
+# Add yield curve features to merged
+merged['MonthlyReportingPeriod'] = pd.to_datetime(merged['MonthlyReportingPeriod'])
+yield_features = []
+for _, row in merged.iterrows():
+    feats = get_yield_features(row['MonthlyReportingPeriod'], curves)
+    feats['LoanSequenceNumber'] = row['LoanSequenceNumber']
+    feats['MonthlyReportingPeriod'] = row['MonthlyReportingPeriod']
+    yield_features.append(feats)
+
+yield_df = pd.DataFrame(yield_features)
+merged = merged.merge(yield_df, on=['LoanSequenceNumber', 'MonthlyReportingPeriod'], how='left')
+merged.to_csv("Outputs/merged.csv", index=False)
+
+# Train prepayment predictive model
+from predictive_model import train_prepayment_model
+
+model, report = train_prepayment_model(merged)
+with open("Outputs/model_report.txt", "w") as f:
+    f.write(report)
+
+# Econometric analysis
+from econometrics import run_prepayment_regression
+
+regression_result = run_prepayment_regression(merged)
+
+# Advanced Visualizations
+save_path = "Outputs/Figures/data_analysis/"
+os.makedirs(save_path, exist_ok=True)
+
+# Plot prepayment rate vs yield spread over time
+merged['YearMonth'] = merged['MonthlyReportingPeriod'].dt.to_period('M')
+time_series = merged.groupby('YearMonth').agg(
+    prepay_rate=('PrepayType', lambda x: (x > 0).mean()),
+    avg_spread=('10y_2y_spread', 'mean')
+).reset_index()
+time_series['YearMonth'] = time_series['YearMonth'].dt.to_timestamp()
+
+fig, ax1 = plt.subplots(figsize=(12, 6))
+ax1.plot(time_series['YearMonth'], time_series['prepay_rate'], color=BLUE, label='Prepayment Rate')
+ax1.set_ylabel('Prepayment Rate', color=BLUE)
+ax1.tick_params(axis='y', labelcolor=BLUE)
+
+ax2 = ax1.twinx()
+ax2.plot(time_series['YearMonth'], time_series['avg_spread'], color=PURPLE, label='10y-2y Spread')
+ax2.set_ylabel('10y-2y Spread (%)', color=PURPLE)
+ax2.tick_params(axis='y', labelcolor=PURPLE)
+
+plt.title('Prepayment Rate and Yield Curve Spread Over Time')
+plt.savefig(save_path + "prepay_vs_spread.png", dpi=300)
+plt.close()
+
+
 
 # LTV over time
 from Data_analysis.plot_LTV import plot_estimated_ltv_trend

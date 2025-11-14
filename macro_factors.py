@@ -8,12 +8,12 @@ inputs_dir = base_dir / "Inputs"
 output_dir = base_dir / "Outputs" / "Figures" / "Data_Analysis"
 
 
-hpi_path = inputs_dir / "House_Price_Index.csv"
-unemp_path = inputs_dir / "unemployment_rate.csv"
+hpi_path = inputs_dir / "House_Price_Index.xlsx"
+unemp_path = inputs_dir / "unemployment_rate.xlsx"
 
 # Load data
-hpi = pd.read_csv(hpi_path)
-unemp = pd.read_csv(unemp_path)
+hpi = pd.read_excel(hpi_path)
+unemp = pd.read_excel(unemp_path)
 
 # Parse dates 
 hpi["observation_date"] = pd.to_datetime(hpi["observation_date"])
